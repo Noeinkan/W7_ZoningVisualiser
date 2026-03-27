@@ -15,6 +15,15 @@ export type MsoaRecord = {
   lat?: number;
 };
 
+export type LayerVisibility = {
+  greenBelt: boolean;
+  conservationArea: boolean;
+  listedBuilding: boolean;
+  floodRiskZone: boolean;
+  article4Direction: boolean;
+  brownfieldLand: boolean;
+};
+
 export const LAYER_META: Record<keyof LayerVisibility, { label: string; colour: string }> = {
   greenBelt: { label: "Green Belt", colour: "#22c55e" },
   conservationArea: { label: "Conservation Areas", colour: "#f59e0b" },
@@ -24,11 +33,3 @@ export const LAYER_META: Record<keyof LayerVisibility, { label: string; colour: 
   brownfieldLand: { label: "Brownfield Land", colour: "#78716c" },
 };
 
-export type LayerVisibility = {
-  greenBelt: boolean;
-  conservationArea: boolean;
-  listedBuilding: boolean;
-  floodRiskZone: boolean;
-  article4Direction: boolean;
-  brownfieldLand: boolean;
-};

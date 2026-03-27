@@ -1,21 +1,95 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import MapGL, { Layer, MapRef, Source } from "react-map-gl/maplibre";
 import "maplibre-gl/dist/maplibre-gl.css";
-import type { FeatureCollection, Polygon } from "geojson";
-import type { MapLayerMouseEvent } from "maplibre-gl";
-import { MsoaRecord } from "@/types";
-import { choroplethStops } from "@/lib/colours";
+import type { FeatureCollection, Geometry } from "geojson";
+import type {
+  ExpressionSpecification,
+  FillLayerSpecification,
+  LineLayerSpecification,
+  MapGeoJSONFeature,
+  MapLayerMouseEvent,
+} from "maplibre-gl";
+import { LayerVisibility, MsoaRecord } from "@/types";
+import { choroplethStops, pciStops } from "@/lib/colours";
+
+type FillLayerDef = Omit<FillLayerSpecification, "source">;
+type LineLayerDef = Omit<LineLayerSpecification, "source">;
 
 type Props = {
-  featureCollection: FeatureCollection<Polygon, MsoaRecord>;
+  featureCollection: FeatureCollection<Geometry, MsoaRecord>;
   onSelect: (record: MsoaRecord | undefined) => void;
   flyTo?: { lng: number; lat: number } | null;
+  visibility: LayerVisibility;
+  colourMode: "price" | "pci";
 };
 
-export function Map({ featureCollection, onSelect, flyTo }: Props) {
+const CONSTRAINT_LAYER_META: Array<{
+  id: string;
+  field: keyof MsoaRecord;
+  colour: string;
+  scaleMax: number;
+  visible: (v: LayerVisibility) => boolean;
+}> = [
+  {
+    id: "green-belt",
+    field: "green_belt_pct",
+    colour: "#22c55e",
+    scaleMax: 100,
+    visible: (v) => v.greenBelt,
+  },
+  {
+    id: "conservation-area",
+    field: "conservation_area_pct",
+    colour: "#f59e0b",
+    scaleMax: 100,
+    visible: (v) => v.conservationArea,
+  },
+  {
+    id: "listed-building",
+    field: "listed_buildings_density",
+    colour: "#a855f7",
+    scaleMax: 15,
+    visible: (v) => v.listedBuilding,
+  },
+  {
+    id: "flood-risk",
+    field: "flood_risk_pct",
+    colour: "#38bdf8",
+    scaleMax: 100,
+    visible: (v) => v.floodRiskZone,
+  },
+  {
+    id: "article-4",
+    field: "article4_present",
+    colour: "#f43f5e",
+    scaleMax: 1,
+    visible: (v) => v.article4Direction,
+  },
+  {
+    id: "brownfield",
+    field: "brownfield_pct",
+    colour: "#78716c",
+    scaleMax: 100,
+    visible: (v) => v.brownfieldLand,
+  },
+];
+
+function formatCurrency(value: number) {
+  return `GBP ${Math.round(value).toLocaleString()}`;
+}
+
+export function Map({ featureCollection, onSelect, flyTo, visibility, colourMode }: Props) {
   const mapRef = useRef<MapRef>(null);
+  const hoveredId = useRef<string | number | null>(null);
+  const [tooltip, setTooltip] = useState<{
+    x: number;
+    y: number;
+    name: string;
+    price: number;
+    pci: number;
+  } | null>(null);
 
   useEffect(() => {
     if (flyTo && mapRef.current) {
@@ -23,15 +97,77 @@ export function Map({ featureCollection, onSelect, flyTo }: Props) {
     }
   }, [flyTo]);
 
-  const fillColor = useMemo(
-    () => [
+  const fillColor = useMemo<ExpressionSpecification>(() => {
+    const stops = colourMode === "price" ? choroplethStops : pciStops;
+    const field = colourMode === "price" ? "median_price" : "pci_score";
+    return [
       "step",
-      ["get", "median_price"],
-      choroplethStops[0][1],
-      ...choroplethStops.slice(1).flatMap(([val, col]) => [val, col]),
-    ],
+      ["get", field],
+      stops[0][1],
+      ...stops.slice(1).flatMap(([val, col]) => [val, col]),
+    ] as ExpressionSpecification;
+  }, [colourMode]);
+
+  const baseFillLayer = useMemo<FillLayerDef>(
+    () => ({
+      id: "msoa-fill",
+      type: "fill",
+      paint: {
+        "fill-color": fillColor,
+        "fill-opacity": [
+          "case",
+          ["boolean", ["feature-state", "hover"], false],
+          0.95,
+          0.75,
+        ],
+      },
+    }),
+    [fillColor]
+  );
+
+  const constraintLayers = useMemo<FillLayerDef[]>(
+    () =>
+      CONSTRAINT_LAYER_META.map(({ id, field, colour, scaleMax, visible }) => ({
+        id: `constraint-${id}`,
+        type: "fill",
+        paint: {
+          "fill-color": colour,
+          "fill-opacity": visible(visibility)
+            ? ([
+                "interpolate",
+                ["linear"],
+                ["to-number", ["get", field as string], 0],
+                0,
+                0,
+                scaleMax,
+                0.35,
+              ] as ExpressionSpecification)
+            : 0,
+        },
+      })),
+    [visibility]
+  );
+
+  const outlineLayer = useMemo<LineLayerDef>(
+    () => ({
+      id: "msoa-outline",
+      type: "line",
+      paint: { "line-color": "#64748b", "line-width": 0.6 },
+    }),
     []
   );
+
+  const setHoveredFeature = useCallback((nextFeature: MapGeoJSONFeature | null) => {
+    const map = mapRef.current?.getMap();
+    if (!map) return;
+    if (hoveredId.current !== null) {
+      map.setFeatureState({ source: "msoa-source", id: hoveredId.current }, { hover: false });
+    }
+    hoveredId.current = nextFeature?.id ?? null;
+    if (hoveredId.current !== null) {
+      map.setFeatureState({ source: "msoa-source", id: hoveredId.current }, { hover: true });
+    }
+  }, []);
 
   const handleClick = useCallback(
     (evt: MapLayerMouseEvent) => {
@@ -45,36 +181,69 @@ export function Map({ featureCollection, onSelect, flyTo }: Props) {
     [onSelect]
   );
 
+  const handleMouseMove = useCallback(
+    (evt: MapLayerMouseEvent) => {
+      const feature = evt.features?.[0] as MapGeoJSONFeature | undefined;
+      setHoveredFeature(feature ?? null);
+      if (feature?.properties) {
+        const p = feature.properties as Partial<MsoaRecord>;
+        setTooltip({
+          x: evt.point.x + 16,
+          y: evt.point.y + 16,
+          name: p.msoa_name ?? "Unknown area",
+          price: Number(p.median_price ?? 0),
+          pci: Number(p.pci_score ?? 0),
+        });
+      } else {
+        setTooltip(null);
+      }
+    },
+    [setHoveredFeature]
+  );
+
+  const handleMouseLeave = useCallback(() => {
+    setHoveredFeature(null);
+    setTooltip(null);
+  }, [setHoveredFeature]);
+
   return (
-    <MapGL
-      ref={mapRef}
-      initialViewState={{ longitude: -1.5, latitude: 52.9, zoom: 5.7 }}
-      style={{ width: "100%", height: "100vh" }}
-      mapStyle="https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json"
-      onClick={handleClick}
-      interactiveLayerIds={["msoa-fill"]}
-      cursor="pointer"
-    >
-      <Source id="msoa-source" type="geojson" data={featureCollection}>
-        <Layer
-          id="msoa-fill"
-          type="fill"
-          paint={{
-            "fill-color": fillColor as never,
-            "fill-opacity": [
-              "case",
-              ["boolean", ["feature-state", "hover"], false],
-              0.92,
-              0.72,
-            ] as never,
+    <div style={{ position: "relative", width: "100%", height: "100%" }}>
+      <MapGL
+        ref={mapRef}
+        initialViewState={{ longitude: -1.5, latitude: 52.9, zoom: 5.7 }}
+        style={{ width: "100%", height: "100%" }}
+        mapStyle="https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json"
+        onClick={handleClick}
+        onMouseMove={handleMouseMove}
+        onMouseLeave={handleMouseLeave}
+        interactiveLayerIds={["msoa-fill"]}
+        cursor="pointer"
+      >
+        <Source id="msoa-source" type="geojson" data={featureCollection} generateId>
+          <Layer {...baseFillLayer} />
+          {constraintLayers.map((layer) => (
+            <Layer key={layer.id} {...layer} />
+          ))}
+          <Layer {...outlineLayer} />
+        </Source>
+      </MapGL>
+      {tooltip && (
+        <div
+          className="card"
+          style={{
+            position: "absolute",
+            top: tooltip.y,
+            left: tooltip.x,
+            pointerEvents: "none",
+            minWidth: 190,
+            padding: "0.55rem 0.65rem",
           }}
-        />
-        <Layer
-          id="msoa-outline"
-          type="line"
-          paint={{ "line-color": "#64748b", "line-width": 0.6 }}
-        />
-      </Source>
-    </MapGL>
+        >
+          <div style={{ fontSize: "0.85rem", fontWeight: 700 }}>{tooltip.name}</div>
+          <div className="label">Median price: {formatCurrency(tooltip.price)}</div>
+          <div className="label">PCI score: {tooltip.pci.toFixed(1)}</div>
+        </div>
+      )}
+    </div>
   );
 }

@@ -18,6 +18,8 @@ from pathlib import Path
 from typing import Dict, Iterable
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 ROOT = Path(__file__).resolve().parent
 DATA_RAW = ROOT / "data" / "raw"
@@ -49,9 +51,24 @@ PLANNING_DATA_DATASETS: Dict[str, str] = {
 }
 
 
+def _retry_session() -> requests.Session:
+    retry = Retry(
+        total=4,
+        backoff_factor=1.0,
+        status_forcelist=[429, 500, 502, 503, 504],
+        allowed_methods=["GET"],
+    )
+    adapter = HTTPAdapter(max_retries=retry)
+    session = requests.Session()
+    session.mount("https://", adapter)
+    session.mount("http://", adapter)
+    return session
+
+
 def _download(url: str, out_file: Path, *, stream: bool = False) -> None:
     print(f"  -> {out_file.name}")
-    with requests.get(url, timeout=300, stream=stream) as resp:
+    session = _retry_session()
+    with session.get(url, timeout=300, stream=stream) as resp:
         resp.raise_for_status()
         if stream:
             with open(out_file, "wb") as f:
@@ -68,6 +85,7 @@ def download_msoa_boundaries() -> None:
     """
     out_file = DATA_RAW / "msoa_boundaries.geojson"
     print("Downloading MSOA boundaries (paginated)...")
+    session = _retry_session()
     all_features: list = []
     offset = 0
     page_size = 2000
@@ -78,7 +96,7 @@ def download_msoa_boundaries() -> None:
             f"?where=1%3D1&outFields=*&outSR=4326&f=geojson"
             f"&resultRecordCount={page_size}&resultOffset={offset}"
         )
-        resp = requests.get(url, timeout=120)
+        resp = session.get(url, timeout=120)
         resp.raise_for_status()
         data = resp.json()
         features = data.get("features", [])
@@ -103,6 +121,7 @@ def download_core_sources() -> None:
             _download(url, out_file, stream=True)
         except Exception as exc:
             print(f"  FAILED {filename}: {exc}")
+            raise
 
 
 def _planning_dataset_url(dataset: str, limit: int = 10_000) -> str:
@@ -123,6 +142,7 @@ def download_planning_data(datasets: Iterable[tuple[str, str]]) -> None:
             _download(url, out_file, stream=True)
         except Exception as exc:
             print(f"  FAILED {slug}: {exc}")
+            raise
 
 
 def write_manifest() -> None:

@@ -47,6 +47,13 @@ def _safe_read(path: Path) -> gpd.GeoDataFrame | None:
         return None
 
 
+def _is_point_layer(gdf: gpd.GeoDataFrame) -> bool:
+    sample = gdf.geometry.dropna()
+    if sample.empty:
+        return False
+    return sample.iloc[0].geom_type in ("Point", "MultiPoint")
+
+
 def compute_constraint_metrics() -> pd.DataFrame:
     msoa = gpd.read_file(MSOA_FILE).to_crs(3857)
     code_col, name_col = _get_msoa_columns(msoa)
@@ -54,8 +61,9 @@ def compute_constraint_metrics() -> pd.DataFrame:
         columns={code_col: "msoa_code", name_col: "msoa_name"}
     )
     msoa["msoa_area_m2"] = msoa.geometry.area
+    msoa["msoa_area_km2"] = (msoa["msoa_area_m2"] / 1_000_000).clip(lower=0.000001)
 
-    out = msoa[["msoa_code", "msoa_name"]].copy()
+    out = msoa[["msoa_code", "msoa_name", "msoa_area_km2"]].copy()
 
     for metric, filename in CONSTRAINT_FILES.items():
         layer = _safe_read(PLANNING_DIR / filename)
@@ -66,7 +74,36 @@ def compute_constraint_metrics() -> pd.DataFrame:
             continue
 
         layer = layer.to_crs(3857)
-        overlay = gpd.overlay(msoa[["msoa_code", "msoa_area_m2", "geometry"]], layer[["geometry"]], how="intersection")
+
+        if _is_point_layer(layer):
+            joined = gpd.sjoin(
+                layer[["geometry"]],
+                msoa[["msoa_code", "geometry"]],
+                how="inner",
+                predicate="within",
+            )
+            if joined.empty:
+                out[f"{metric}_pct"] = 0.0
+                if metric in {"listed_building", "article_4_direction"}:
+                    out[f"{metric}_count"] = 0
+                continue
+
+            out[f"{metric}_pct"] = 0.0
+            if metric in {"listed_building", "article_4_direction"}:
+                counts = (
+                    joined.groupby("msoa_code", as_index=False)
+                    .size()
+                    .rename(columns={"size": f"{metric}_count"})
+                )
+                out = out.merge(counts, on="msoa_code", how="left")
+                out[f"{metric}_count"] = out[f"{metric}_count"].fillna(0).astype(int)
+            continue
+
+        overlay = gpd.overlay(
+            msoa[["msoa_code", "msoa_area_m2", "geometry"]],
+            layer[["geometry"]],
+            how="intersection",
+        )
         if overlay.empty:
             out[f"{metric}_pct"] = 0.0
             if metric in {"listed_building", "article_4_direction"}:

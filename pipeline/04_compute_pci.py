@@ -43,9 +43,12 @@ def compute_pci(
 
     df = constraints.merge(housing_summary, on=["msoa_code", "msoa_name"], how="left")
 
+    area_km2 = pd.to_numeric(
+        df.get("msoa_area_km2", pd.Series([1.0] * len(df))), errors="coerce"
+    ).fillna(1.0).replace(0, 1.0)
     df["listed_building_density"] = (
-        df.get("listed_building_count", 0) / 1.0
-    )  # proxy density; area normalization can be added later
+        pd.to_numeric(df.get("listed_building_count", 0), errors="coerce").fillna(0) / area_km2
+    )
     df["article_4_presence"] = (df.get("article_4_direction_count", 0) > 0).astype(float)
 
     components = {}
@@ -59,6 +62,11 @@ def compute_pci(
     # Regulatory premium range: simple calibrated heuristic for MVP.
     df["regulatory_premium_low_pct"] = (df["pci_score"] * 0.15).round(1)
     df["regulatory_premium_high_pct"] = (df["pci_score"] * 0.35).round(1)
+
+    df["listed_buildings_density"] = df["listed_building_density"].round(2)
+    df["article4_present"] = df["article_4_presence"].astype(int)
+    df["flood_risk_pct"] = df.get("flood_risk_zone_pct", pd.Series([0.0] * len(df)))
+    df["brownfield_pct"] = df.get("brownfield_land_pct", pd.Series([0.0] * len(df)))
 
     for metric in WEIGHTS:
         df[f"{metric}_component"] = (min_max_scale(df.get(metric, 0)) * 100).round(1)
