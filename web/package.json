@@ -1,0 +1,28 @@
+{
+  "name": "uk-planning-visualiser",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "next lint"
+  },
+  "dependencies": {
+    "@types/geojson": "^7946.0.16",
+    "maplibre-gl": "^4.7.1",
+    "next": "^15.2.2",
+    "pmtiles": "^3.2.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "react-map-gl": "^7.1.9"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.3",
+    "@types/react": "^19.0.7",
+    "@types/react-dom": "^19.0.3",
+    "eslint": "^9.25.0",
+    "eslint-config-next": "^15.2.2",
+    "typescript": "^5.8.3"
+  }
+}
