@@ -2,7 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import MapGL, { Layer, MapRef, Source } from "react-map-gl/maplibre";
+import maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
+import { Protocol } from "pmtiles";
 import type { FeatureCollection, Geometry } from "geojson";
 import type {
   ExpressionSpecification,
@@ -18,7 +20,8 @@ type FillLayerDef = Omit<FillLayerSpecification, "source">;
 type LineLayerDef = Omit<LineLayerSpecification, "source">;
 
 type Props = {
-  featureCollection: FeatureCollection<Geometry, MsoaRecord>;
+  featureCollection: FeatureCollection<Geometry, MsoaRecord> | null;
+  pmtilesUrl?: string;
   onSelect: (record: MsoaRecord | undefined) => void;
   flyTo?: { lng: number; lat: number } | null;
   visibility: LayerVisibility;
@@ -32,55 +35,34 @@ const CONSTRAINT_LAYER_META: Array<{
   scaleMax: number;
   visible: (v: LayerVisibility) => boolean;
 }> = [
-  {
-    id: "green-belt",
-    field: "green_belt_pct",
-    colour: "#22c55e",
-    scaleMax: 100,
-    visible: (v) => v.greenBelt,
-  },
-  {
-    id: "conservation-area",
-    field: "conservation_area_pct",
-    colour: "#f59e0b",
-    scaleMax: 100,
-    visible: (v) => v.conservationArea,
-  },
-  {
-    id: "listed-building",
-    field: "listed_buildings_density",
-    colour: "#a855f7",
-    scaleMax: 15,
-    visible: (v) => v.listedBuilding,
-  },
-  {
-    id: "flood-risk",
-    field: "flood_risk_pct",
-    colour: "#38bdf8",
-    scaleMax: 100,
-    visible: (v) => v.floodRiskZone,
-  },
-  {
-    id: "article-4",
-    field: "article4_present",
-    colour: "#f43f5e",
-    scaleMax: 1,
-    visible: (v) => v.article4Direction,
-  },
-  {
-    id: "brownfield",
-    field: "brownfield_pct",
-    colour: "#78716c",
-    scaleMax: 100,
-    visible: (v) => v.brownfieldLand,
-  },
+  { id: "green-belt", field: "green_belt_pct", colour: "#22c55e", scaleMax: 100, visible: (v) => v.greenBelt },
+  { id: "conservation-area", field: "conservation_area_pct", colour: "#f59e0b", scaleMax: 100, visible: (v) => v.conservationArea },
+  { id: "listed-building", field: "listed_buildings_density", colour: "#a855f7", scaleMax: 15, visible: (v) => v.listedBuilding },
+  { id: "flood-risk", field: "flood_risk_pct", colour: "#38bdf8", scaleMax: 100, visible: (v) => v.floodRiskZone },
+  { id: "article-4", field: "article4_present", colour: "#f43f5e", scaleMax: 1, visible: (v) => v.article4Direction },
+  { id: "brownfield", field: "brownfield_pct", colour: "#78716c", scaleMax: 100, visible: (v) => v.brownfieldLand },
+  { id: "aonb", field: "aonb_pct", colour: "#059669", scaleMax: 100, visible: (v) => v.aonb },
+  { id: "national-park", field: "national_park_pct", colour: "#15803d", scaleMax: 100, visible: (v) => v.nationalPark },
+  { id: "sssi", field: "sssi_pct", colour: "#7c3aed", scaleMax: 100, visible: (v) => v.sssi },
+  { id: "scheduled-monument", field: "scheduled_monuments_density", colour: "#db2777", scaleMax: 10, visible: (v) => v.scheduledMonument },
+  { id: "tpo", field: "tpo_density", colour: "#65a30d", scaleMax: 10, visible: (v) => v.treePreservationZone },
+  { id: "world-heritage", field: "world_heritage_site_pct", colour: "#0891b2", scaleMax: 100, visible: (v) => v.worldHeritageSite },
 ];
 
-function formatCurrency(value: number) {
-  return `GBP ${Math.round(value).toLocaleString()}`;
+let protocolRegistered = false;
+
+function ensurePmtilesProtocol() {
+  if (protocolRegistered) return;
+  const protocol = new Protocol();
+  maplibregl.addProtocol("pmtiles", protocol.tile);
+  protocolRegistered = true;
 }
 
-export function Map({ featureCollection, onSelect, flyTo, visibility, colourMode }: Props) {
+function formatCurrency(value: number) {
+  return `£${Math.round(value).toLocaleString()}`;
+}
+
+export function Map({ featureCollection, pmtilesUrl, onSelect, flyTo, visibility, colourMode }: Props) {
   const mapRef = useRef<MapRef>(null);
   const hoveredId = useRef<string | number | null>(null);
   const [tooltip, setTooltip] = useState<{
@@ -90,6 +72,12 @@ export function Map({ featureCollection, onSelect, flyTo, visibility, colourMode
     price: number;
     pci: number;
   } | null>(null);
+
+  const usePmtiles = !!pmtilesUrl;
+
+  useEffect(() => {
+    if (usePmtiles) ensurePmtilesProtocol();
+  }, [usePmtiles]);
 
   useEffect(() => {
     if (flyTo && mapRef.current) {
@@ -112,6 +100,7 @@ export function Map({ featureCollection, onSelect, flyTo, visibility, colourMode
     () => ({
       id: "msoa-fill",
       type: "fill",
+      ...(usePmtiles ? { "source-layer": "msoa_enriched" } : {}),
       paint: {
         "fill-color": fillColor,
         "fill-opacity": [
@@ -122,7 +111,7 @@ export function Map({ featureCollection, onSelect, flyTo, visibility, colourMode
         ],
       },
     }),
-    [fillColor]
+    [fillColor, usePmtiles]
   );
 
   const constraintLayers = useMemo<FillLayerDef[]>(
@@ -130,6 +119,7 @@ export function Map({ featureCollection, onSelect, flyTo, visibility, colourMode
       CONSTRAINT_LAYER_META.map(({ id, field, colour, scaleMax, visible }) => ({
         id: `constraint-${id}`,
         type: "fill",
+        ...(usePmtiles ? { "source-layer": "msoa_enriched" } : {}),
         paint: {
           "fill-color": colour,
           "fill-opacity": visible(visibility)
@@ -145,16 +135,17 @@ export function Map({ featureCollection, onSelect, flyTo, visibility, colourMode
             : 0,
         },
       })),
-    [visibility]
+    [visibility, usePmtiles]
   );
 
   const outlineLayer = useMemo<LineLayerDef>(
     () => ({
       id: "msoa-outline",
       type: "line",
+      ...(usePmtiles ? { "source-layer": "msoa_enriched" } : {}),
       paint: { "line-color": "#64748b", "line-width": 0.6 },
     }),
-    []
+    [usePmtiles]
   );
 
   const setHoveredFeature = useCallback((nextFeature: MapGeoJSONFeature | null) => {
@@ -206,6 +197,30 @@ export function Map({ featureCollection, onSelect, flyTo, visibility, colourMode
     setTooltip(null);
   }, [setHoveredFeature]);
 
+  const renderSource = () => {
+    if (usePmtiles) {
+      return (
+        <Source id="msoa-source" type="vector" url={`pmtiles://${pmtilesUrl}`}>
+          <Layer {...baseFillLayer} />
+          {constraintLayers.map((layer) => (
+            <Layer key={layer.id} {...layer} />
+          ))}
+          <Layer {...outlineLayer} />
+        </Source>
+      );
+    }
+    if (!featureCollection) return null;
+    return (
+      <Source id="msoa-source" type="geojson" data={featureCollection} generateId>
+        <Layer {...baseFillLayer} />
+        {constraintLayers.map((layer) => (
+          <Layer key={layer.id} {...layer} />
+        ))}
+        <Layer {...outlineLayer} />
+      </Source>
+    );
+  };
+
   return (
     <div style={{ position: "relative", width: "100%", height: "100%" }}>
       <MapGL
@@ -219,13 +234,7 @@ export function Map({ featureCollection, onSelect, flyTo, visibility, colourMode
         interactiveLayerIds={["msoa-fill"]}
         cursor="pointer"
       >
-        <Source id="msoa-source" type="geojson" data={featureCollection} generateId>
-          <Layer {...baseFillLayer} />
-          {constraintLayers.map((layer) => (
-            <Layer key={layer.id} {...layer} />
-          ))}
-          <Layer {...outlineLayer} />
-        </Source>
+        {renderSource()}
       </MapGL>
       {tooltip && (
         <div

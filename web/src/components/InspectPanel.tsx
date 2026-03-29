@@ -1,6 +1,6 @@
 "use client";
 
-import { MsoaRecord, LAYER_META } from "@/types";
+import { MsoaRecord, LAYER_META, LayerVisibility } from "@/types";
 import { getPciBand, getPremiumLabel } from "@/lib/pci";
 
 type Props = {
@@ -31,6 +31,12 @@ const CONSTRAINT_ROWS: { key: keyof typeof LAYER_META; field: keyof MsoaRecord; 
   { key: "floodRiskZone", field: "flood_risk_pct", max: 100, suffix: "% area" },
   { key: "article4Direction", field: "article4_present", max: 1, suffix: "" },
   { key: "brownfieldLand", field: "brownfield_pct", max: 100, suffix: "% area" },
+  { key: "aonb", field: "aonb_pct", max: 100, suffix: "% area" },
+  { key: "nationalPark", field: "national_park_pct", max: 100, suffix: "% area" },
+  { key: "sssi", field: "sssi_pct", max: 100, suffix: "% area" },
+  { key: "scheduledMonument", field: "scheduled_monuments_density", max: 10, suffix: " per km\u00B2" },
+  { key: "treePreservationZone", field: "tpo_density", max: 10, suffix: " per km\u00B2" },
+  { key: "worldHeritageSite", field: "world_heritage_site_pct", max: 100, suffix: "% area" },
 ];
 
 export function InspectPanel({ selected }: Props) {
@@ -66,6 +72,7 @@ export function InspectPanel({ selected }: Props) {
       <h4 style={{ margin: "0.75rem 0 0.4rem", fontSize: "0.85rem" }}>Constraint Breakdown</h4>
       {CONSTRAINT_ROWS.map(({ key, field, max, suffix }) => {
         const raw = (selected[field] as number) ?? 0;
+        if (raw === 0 && key !== "brownfieldLand") return null;
         const display = field === "article4_present" ? (raw ? "Yes" : "No") : `${raw}${suffix}`;
         return (
           <div key={key} style={{ marginBottom: 6 }}>

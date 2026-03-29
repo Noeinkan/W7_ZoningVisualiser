@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Dict
+from typing import Dict, Set
 
 import geopandas as gpd
 import pandas as pd
@@ -21,6 +21,19 @@ CONSTRAINT_FILES: Dict[str, str] = {
     "flood_risk_zone": "flood_risk_zone.geojson",
     "article_4_direction": "article_4_direction.geojson",
     "brownfield_land": "brownfield_land.geojson",
+    "aonb": "aonb.geojson",
+    "national_park": "national_park.geojson",
+    "sssi": "sssi.geojson",
+    "scheduled_monument": "scheduled_monument.geojson",
+    "tree_preservation_zone": "tree_preservation_zone.geojson",
+    "world_heritage_site": "world_heritage_site.geojson",
+}
+
+POINT_COUNT_METRICS: Set[str] = {
+    "listed_building",
+    "article_4_direction",
+    "scheduled_monument",
+    "tree_preservation_zone",
 }
 
 
@@ -69,7 +82,7 @@ def compute_constraint_metrics() -> pd.DataFrame:
         layer = _safe_read(PLANNING_DIR / filename)
         if layer is None or layer.empty:
             out[f"{metric}_pct"] = 0.0
-            if metric in {"listed_building", "article_4_direction"}:
+            if metric in POINT_COUNT_METRICS:
                 out[f"{metric}_count"] = 0
             continue
 
@@ -84,12 +97,12 @@ def compute_constraint_metrics() -> pd.DataFrame:
             )
             if joined.empty:
                 out[f"{metric}_pct"] = 0.0
-                if metric in {"listed_building", "article_4_direction"}:
+                if metric in POINT_COUNT_METRICS:
                     out[f"{metric}_count"] = 0
                 continue
 
             out[f"{metric}_pct"] = 0.0
-            if metric in {"listed_building", "article_4_direction"}:
+            if metric in POINT_COUNT_METRICS:
                 counts = (
                     joined.groupby("msoa_code", as_index=False)
                     .size()
@@ -106,7 +119,7 @@ def compute_constraint_metrics() -> pd.DataFrame:
         )
         if overlay.empty:
             out[f"{metric}_pct"] = 0.0
-            if metric in {"listed_building", "article_4_direction"}:
+            if metric in POINT_COUNT_METRICS:
                 out[f"{metric}_count"] = 0
             continue
 
@@ -117,7 +130,7 @@ def compute_constraint_metrics() -> pd.DataFrame:
             (merged["intersect_area_m2"] / merged["msoa_area_m2"]) * 100
         ).clip(lower=0, upper=100)
 
-        if metric in {"listed_building", "article_4_direction"}:
+        if metric in POINT_COUNT_METRICS:
             counts = overlay.groupby("msoa_code", as_index=False).size().rename(columns={"size": f"{metric}_count"})
             out = out.merge(counts, on="msoa_code", how="left")
             out[f"{metric}_count"] = out[f"{metric}_count"].fillna(0).astype(int)

@@ -4,11 +4,13 @@ Download raw data for the UK Planning Constraints x Housing Cost pipeline.
 Core sources:
   - ONS MSOA boundaries (GeoJSON via ArcGIS FeatureServer)
   - ONS MSOA median house prices (XLSX)
-  - NSPL postcode lookup (catalogue page - manual download)
+  - HM Land Registry Price Paid (yearly CSV)
 
 Planning constraint layers (GeoJSON from planning.data.gov.uk entity API):
   - Green Belt, Conservation Areas, Listed Buildings,
-    Flood Risk Zones, Article 4 Directions, Brownfield Land
+    Flood Risk Zones, Article 4 Directions, Brownfield Land,
+    AONB / National Landscapes, National Parks, SSSI,
+    Scheduled Monuments, Tree Preservation Zones, World Heritage Sites
 """
 
 from __future__ import annotations
@@ -25,14 +27,6 @@ ROOT = Path(__file__).resolve().parent
 DATA_RAW = ROOT / "data" / "raw"
 DATA_RAW.mkdir(parents=True, exist_ok=True)
 
-# ArcGIS FeatureServer query that returns all MSOA polygons as GeoJSON.
-# Uses the ONS Open Geography Portal hosted service.
-MSOA_BOUNDARIES_URL = (
-    "https://services1.arcgis.com/ESMARspQHYMw9BZ9/arcgis/rest/services/"
-    "MSOA_DEC_2021_EW_BGC_V3/FeatureServer/0/query"
-    "?where=1%3D1&outFields=*&outSR=4326&f=geojson&resultRecordCount=10000"
-)
-
 SOURCES: Dict[str, str] = {
     "ons_msoa_prices.xlsx": (
         "https://www.ons.gov.uk/file?uri=/peoplepopulationandcommunity/housing/"
@@ -48,7 +42,18 @@ PLANNING_DATA_DATASETS: Dict[str, str] = {
     "flood_risk_zone": "flood-risk-zone",
     "article_4_direction": "article-4-direction",
     "brownfield_land": "brownfield-land",
+    "aonb": "area-of-outstanding-natural-beauty",
+    "national_park": "national-park",
+    "sssi": "site-of-special-scientific-interest",
+    "scheduled_monument": "scheduled-monument",
+    "tree_preservation_zone": "tree-preservation-zone",
+    "world_heritage_site": "world-heritage-site",
 }
+
+LAND_REGISTRY_PP_URL = (
+    "http://prod.publicdata.landregistry.gov.uk.s3-website-eu-west-1.amazonaws.com/"
+    "pp-complete.csv"
+)
 
 
 def _retry_session() -> requests.Session:
@@ -124,25 +129,63 @@ def download_core_sources() -> None:
             raise
 
 
-def _planning_dataset_url(dataset: str, limit: int = 10_000) -> str:
-    return (
-        f"https://www.planning.data.gov.uk/entity.geojson"
-        f"?dataset={dataset}&limit={limit}"
-    )
-
-
 def download_planning_data(datasets: Iterable[tuple[str, str]]) -> None:
+    """Download planning constraint layers with pagination.
+
+    planning.data.gov.uk caps results per request, so we paginate through
+    all available features for each dataset.
+    """
     planning_dir = DATA_RAW / "planning_data"
     planning_dir.mkdir(parents=True, exist_ok=True)
-    print("Downloading planning constraint layers...")
+    print("Downloading planning constraint layers (paginated)...")
+    session = _retry_session()
+
     for short_name, slug in datasets:
-        url = _planning_dataset_url(slug)
         out_file = planning_dir / f"{short_name}.geojson"
-        try:
-            _download(url, out_file, stream=True)
-        except Exception as exc:
-            print(f"  FAILED {slug}: {exc}")
-            raise
+        print(f"  {slug}...")
+        all_features: list = []
+        offset = 0
+        page_size = 5000
+        while True:
+            url = (
+                f"https://www.planning.data.gov.uk/entity.geojson"
+                f"?dataset={slug}&limit={page_size}&offset={offset}"
+            )
+            try:
+                resp = session.get(url, timeout=300)
+                resp.raise_for_status()
+                data = resp.json()
+            except Exception as exc:
+                print(f"    page fetch failed at offset {offset}: {exc}")
+                break
+            features = data.get("features", [])
+            if not features:
+                break
+            all_features.extend(features)
+            print(f"    fetched {len(all_features)} features...")
+            if len(features) < page_size:
+                break
+            offset += page_size
+
+        geojson = {"type": "FeatureCollection", "features": all_features}
+        out_file.write_text(json.dumps(geojson), encoding="utf-8")
+        print(f"  -> {out_file.name} ({len(all_features)} features)")
+
+
+def download_land_registry(out_file: Path | None = None) -> None:
+    """Download HM Land Registry Price Paid complete dataset (large ~4GB CSV).
+
+    This is optional — the pipeline works with ONS medians alone, but Price
+    Paid enables transaction-level analysis and time-series views.
+    """
+    if out_file is None:
+        out_file = DATA_RAW / "pp-complete.csv"
+    print("Downloading HM Land Registry Price Paid (this may take a while)...")
+    try:
+        _download(LAND_REGISTRY_PP_URL, out_file, stream=True)
+    except Exception as exc:
+        print(f"  FAILED Land Registry download: {exc}")
+        print("  (This dataset is optional — pipeline continues without it.)")
 
 
 def write_manifest() -> None:
@@ -150,6 +193,7 @@ def write_manifest() -> None:
         "core_sources": SOURCES,
         "planning_data_datasets": PLANNING_DATA_DATASETS,
         "msoa_boundaries": "paginated ArcGIS FeatureServer query",
+        "land_registry": LAND_REGISTRY_PP_URL,
     }
     manifest_path = DATA_RAW / "manifest.json"
     manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
@@ -162,3 +206,4 @@ if __name__ == "__main__":
     download_planning_data(PLANNING_DATA_DATASETS.items())
     write_manifest()
     print("Download step complete.")
+    print("(Run with --land-registry to also download HM Land Registry Price Paid)")
