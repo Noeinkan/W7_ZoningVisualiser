@@ -1,0 +1,7 @@
+{
+  "name": "w7-zoning-visualiser",
+  "private": true,
+  "scripts": {
+    "start": "npm --prefix web run dev --"
+  }
+}

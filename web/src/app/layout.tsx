@@ -1,6 +1,8 @@
 import "./globals.css";
+import "./dashboard.css";
 import type { Metadata } from "next";
-import { ReactNode } from "react";
+import type { ReactNode } from "react";
+import { DashboardHeader } from "@/components/DashboardHeader";
 
 export const metadata: Metadata = {
   title: "UK Planning Constraints Visualiser",
@@ -10,7 +12,12 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en">
-      <body>{children}</body>
+      <body>
+        <div className="dashboard">
+          <DashboardHeader />
+          {children}
+        </div>
+      </body>
     </html>
   );
 }
