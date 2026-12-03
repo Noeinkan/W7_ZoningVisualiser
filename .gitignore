@@ -8,3 +8,6 @@ pipeline/data/raw/
 pipeline/data/processed/
 pipeline/data/tiles/
 web/.next/
+
+# Screenshot runs (screenshot-kit)
+.shots/
